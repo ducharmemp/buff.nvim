@@ -1,0 +1,33 @@
+*buff* *buff.nvim*
+buff.nvim
+
+Drive an owned Chrome instance from Neovim buffers. Targets Neovim 0.11 or later and Chromium/Chrome. Linux integration tests ran on Neovim 0.11.5 and 0.12.5. macOS is unverified; Windows is unsupported.
+
+Install the plugin on 'runtimepath', then call `require("buff").setup({ chrome = "/path/to/chromium" })`. The `chrome` option is optional when Chromium is on PATH. `headless = true` launches Chrome without a window. `timeout` sets the Chrome DevTools Protocol request deadline in milliseconds.
+
+*:BuffStart* *:BuffStop* *:BuffTabs* *:Buff*
+:BuffStart      Start an isolated Chrome browser and open tabs (headed by default).
+:BuffStart!     Start an isolated headless Chrome browser and open tabs.
+:BuffStop       Stop the owned browser and release its profile after exit.
+:BuffTabs       Open browser://tabs.
+:Buff {action}  Run a contextual buffer action: page, eval, console, network,
+                refresh, activate, follow, help, next or previous.
+
+*buff-buffers*
+The tab buffer contains one plain URL per row. Title cards decorate the rows without entering buffer text. Change a URL and `:write` to navigate. Add a URL row and write to open a tab. Bare domains, IP addresses and localhost default to HTTPS; other URLs require an explicit scheme. Delete a row and write to close its tab. Closing a tab requires confirmation. Press <CR> on a tab to open its page.
+
+`browser://<tab-id>/page` displays flat accessibility rows; Buff does not infer a document hierarchy. A supported control row ends with a JSON value. Edit that value and `:write` to apply it. Supported controls are ordinary text inputs, checkboxes and native selects in the main document. A select write requires the HTML option value; the accessibility label displayed in the buffer can differ. Other rows are read-only. <CR> activates a row; gf follows a link; gr refreshes after confirming loss of edited content; g? displays a short key reference.
+
+`browser://<tab-id>/eval` accepts JavaScript source. `:write` evaluates each distinct source text once per buffer, including when its outcome is unknown. Open a new eval buffer after restarting the browser for an intentional repeat. Successful values appear in a separate buffer; errors appear in Neovim notifications. JavaScript can perform arbitrary page actions.
+
+In tabs, page, eval, console and network buffers, gp, ge, gc and gn switch to page, eval, console and network views. In tabs, ]] and [[ move between tab records; in page buffers, they move between actionable rows. The winbar shows each view's status and keys. g? opens view-specific floating help; q or <Esc> closes help. Window options restore on leave or stop unless the user has changed their applied values, including in splits created from browser buffers. Result buffers map only g?; normal yy, y{motion} and visual y yank text. Multiline result folds start open; za toggles them. Console and network records each occupy one raw JSON line, so folds do not collapse event details. Network records preserve raw events and JSON form values.
+
+Tab lifecycle notifications update metadata without replacing local edits. Navigation waits for a load-completion event before one metadata query. Later script-driven title changes depend on browser notifications or manual gr; Buff does not poll titles. Dirty tabs and page buffers retain their text and show stale status until refreshed. A matching tab lifecycle notification refreshes a clean page buffer. DOM-only changes without a tab lifecycle notification require gr in the page buffer.
+
+`browser://<tab-id>/console` and `/network` display the latest 2000 event records. The controller's `buffers[buf].dropped` counts older records removed from the buffer. Logs are read-only; `:write {path}` creates a new file with mode 0600. Existing paths are refused even with `:write!`. Browser events and exported logs may contain sensitive data.
+
+Writing effects are sequential and can partially succeed. A failed or timed-out action may have changed the browser. Refresh the buffer and inspect browser state before applying further edits. `:wq` and `:wall` do not wait for asynchronous browser writes to finish; use `:write` and inspect the refreshed buffer before closing Neovim. Buff cannot make actions atomic against an external actor changing Chrome at the same time. Custom controls, cross-origin frames, trusted physical keyboard input, remote attachment and WebDriver BiDi are not implemented.
+
+`:checkhealth buff` checks Neovim and Chrome availability.
+
+See README.md for an example workflow, DESIGN.md for implementation boundaries and CONTRIBUTING.md for exact test commands.

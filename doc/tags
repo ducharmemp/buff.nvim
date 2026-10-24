@@ -1,0 +1,7 @@
+:Buff	buff.txt	/*:Buff*
+:BuffStart	buff.txt	/*:BuffStart*
+:BuffStop	buff.txt	/*:BuffStop*
+:BuffTabs	buff.txt	/*:BuffTabs*
+buff	buff.txt	/*buff*
+buff-buffers	buff.txt	/*buff-buffers*
+buff.nvim	buff.txt	/*buff.nvim*
