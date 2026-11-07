@@ -66,8 +66,48 @@ local function run()
   end
   check(found_checkbox and found_select, 'editable native controls rendered')
   vim.api.nvim_buf_call(page, function() vim.cmd('write') end)
-  assert(vim.wait(3000, function() return not state.busy end, 5), 'page write deadline')
+  assert(vim.wait(3000, function()
+    local queue = require('buff.operations').status()
+    return not state.busy and queue.active == nil and queue.queued == 0
+  end, 5), 'page write deadline')
   check(not state.error and must(backend.evaluate, tab.id, "document.querySelector('[type=checkbox]').checked") == true, 'real page buffer applies checkbox edit')
+  local Buff = require('buff')
+  local old_controller = Buff.controller
+  Buff.controller = function() return buffer end
+  buffer.tabs = { [tab.id] = tab }
+  local client = require('buff.api').client()
+  local target = { browser = client:inspect().browser }
+  for _, item in ipairs(client:inspect({ kind = 'tabs' }).tabs) do
+    if item.tab then target.tab = item.tab end
+  end
+  local function submit(request)
+    local result
+    client:submit(request, function(value) result = value end)
+    assert(vim.wait(20000, function() return result ~= nil end, 5), 'API completion deadline')
+    return result
+  end
+  local captured = submit({ action = 'snapshot', target = target }).value
+  local failed = submit({ action = 'evaluate', target = target, sequence = 1,
+    source = [[document.querySelector('h1').textContent = 'Changed before throw'; throw new Error('after mutation')]] })
+  check(failed.outcome == 'failed' and failed.effect == 'dispatched', 'throw after mutation reports dispatched effect')
+  local heading
+  for _, row in ipairs(client:inspect({ kind = 'snapshot', target = target }).rows) do if row.role == 'heading' then heading = row.name end end
+  check(heading == 'Changed before throw', 'failed evaluation reconciles API snapshot')
+  check(table.concat(vim.api.nvim_buf_get_lines(page, 0, -1, false), '\n'):find('Changed before throw', 1, true) ~= nil, 'failed evaluation reconciles human page')
+  must(backend.evaluate, tab.id, [[document.querySelector('input').onchange = function() { document.querySelector('h1').textContent = 'Changed event'; this.value = 'overridden'; }; true]])
+  local input
+  for _, row in ipairs(captured.rows) do if row.name == 'Name' then input = row.node end end
+  local control = submit({ action = 'set_control', target = { browser = target.browser, tab = target.tab, document = captured.document, node = input }, kind = 'text', value = 'requested' })
+  check(control.outcome == 'failed' and control.effect == 'dispatched', 'control postcondition reports dispatched effect')
+  local changed_heading, changed_value
+  for _, row in ipairs(client:inspect({ kind = 'snapshot', target = target }).rows) do
+    if row.role == 'heading' then changed_heading = row.name end
+    if row.name == 'Name' then changed_value = row.value end
+  end
+  check(changed_heading == 'Changed event' and changed_value == 'overridden', 'postcondition failure reconciles changed event state')
+  must(backend.evaluate, tab.id, [[document.querySelector('input').onchange = null; true]])
+  client:release()
+  Buff.controller = old_controller
   buffer:stop()
   vim.api.nvim_buf_delete(page, { force = true })
   must(backend.set_control, tab.id, rows.Name.identity, "text", "new")
@@ -151,7 +191,10 @@ local function run()
   local refresh
   vim.api.nvim_buf_call(tab_buffer, function() refresh = vim.fn.maparg('gr', 'n', false, true).callback end)
   refresh()
-  assert(vim.wait(3000, function() return not tab_state.reading end, 5), 'manual title refresh deadline')
+  assert(vim.wait(3000, function()
+    local queue = require('buff.operations').status()
+    return not tab_state.reading and queue.active == nil and queue.queued == 0
+  end, 5), 'manual title refresh deadline')
   local refreshed_title
   for _, record in pairs(tab_state.records) do if record.identity == tab.id then refreshed_title = record.row.title end end
   check(refreshed_title == 'Post-load fixture title', 'manual gr refresh reads post-load JavaScript title')

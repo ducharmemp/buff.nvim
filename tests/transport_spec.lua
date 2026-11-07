@@ -60,6 +60,34 @@ local function run()
   check(not bounded.dead and frames == 2, "coalesced frames are bounded individually")
   bounded:feed(string.rep('x', 41))
   check(bounded.dead and done, "incomplete oversized frame closes transport")
+  local spawn, delete = vim.uv.spawn, vim.fn.delete
+  local exited, signals, remove = nil, 0, false
+  local process = { is_closing = function() return false end, close = function() end,
+    kill = function() signals = signals + 1 end }
+  vim.uv.spawn = function(_, _, callback) exited = callback; return process, 123 end
+  vim.fn.delete = function(path, flags) if remove then return delete(path, flags) end; return -1 end
+  local physical = assert(Transport.start({ executable = vim.v.progpath }))
+  local failure
+  physical:stop(function(err) failure = err end)
+  exited(0, 0)
+  wait(function() return failure ~= nil end)
+  check(failure:find('browser profile could not be removed:', 1, true) ~= nil and vim.fn.isdirectory(physical.profile) == 1,
+    'profile removal failure reports retained profile')
+  local initial_signals, retry_error = signals, nil
+  physical:stop(function(err) retry_error = err end)
+  wait(function() return retry_error ~= nil end)
+  check(retry_error:find('browser profile could not be removed:', 1, true) ~= nil, 'profile retry reports persistent failure')
+  remove = true
+  local retried, retry_success
+  physical:stop(function(err, success) retried, retry_success, retry_error = true, success, err end)
+  wait(function() return retried end)
+  check(retry_error == nil and retry_success and vim.fn.isdirectory(physical.profile) == 0, 'profile cleanup retries removal after failure')
+  check(signals == initial_signals, 'profile cleanup retry does not signal exited process')
+  local repeated
+  physical:stop(function(err, success) repeated = not err and success end)
+  wait(function() return repeated end)
+  check(repeated and signals == initial_signals, 'successful profile cleanup remains idempotent')
+  vim.uv.spawn, vim.fn.delete = spawn, delete
 end
 if type(describe) == "function" then
   describe("CDP transport", function() it("frames messages and handles lifecycle failures", run) end)

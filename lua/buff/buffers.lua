@@ -54,6 +54,30 @@ function M.new(backend)
   local ui = require('buff.ui')
   local group = vim.api.nvim_create_augroup('BuffBuffers' .. serial, { clear = true })
   local refresh, invalidate
+  local scheduler = require('buff.operations')
+  local pending = 0
+  local function settled(callback)
+    local function check()
+      if pending == 0 then callback() else vim.defer_fn(check, 5) end
+    end
+    vim.schedule(check)
+  end
+  local function scheduled(action, run)
+    return scheduler.submit({ action = action, owner = self, immediate = true }, function(done)
+      self.cache_revision = (self.cache_revision or 0) + 1
+      self.executing = true
+      self.operation_error, self.completed_steps = nil, 0
+      run()
+      settled(function()
+        self.executing = false
+        local uncertainty = scheduler.status().barrier
+        done({ outcome = self.operation_error and (uncertainty and 'unknown' or 'failed') or 'succeeded',
+          error = uncertainty or self.operation_error, completed_steps = self.completed_steps,
+          effect = uncertainty and 'unknown' or self.completed_steps > 0 and (self.operation_error and 'partial' or 'completed') or 'none',
+          reconciliation = { state = 'completed' } })
+      end)
+    end)
+  end
   local watching = type(backend.watch_tabs) == 'function'
   local watch_ready = not watching
   local metadata_revision = 0
@@ -82,6 +106,7 @@ function M.new(backend)
   end
 
   local function report(state, err)
+    if self.executing then self.operation_error = { code = 'controller_error', message = tostring(err) } end
     state.error = tostring(err)
     state.stale = true
     update(state)
@@ -93,17 +118,23 @@ function M.new(backend)
       cb('backend disconnected or replaced')
       return
     end
+    pending = pending + 1
     local complete = false
-    local function done(err, value)
+    local function done(err, value, detail)
       if complete then
         return
       end
       complete = true
       vim.schedule(function()
+        pending = pending - 1
+        if self.executing and not err and (method == 'evaluate' or method == 'set_control' or method == 'activate'
+          or method == 'navigate' or method == 'new_tab' or method == 'close_tab') then
+          self.completed_steps = self.completed_steps + 1
+        end
         if not alive(state) then
-          cb('backend disconnected or replaced', value)
+          cb('backend disconnected or replaced', value, detail)
         else
-          cb(err, value)
+          cb(err, value, detail)
         end
       end)
     end
@@ -167,7 +198,22 @@ function M.new(backend)
     end
   end
 
-  refresh = function(state)
+  refresh = function(state, internal, background)
+    if state.closed then
+      state.stale, state.blocked, state.error = true, true, 'tab closed'
+      state.queued = false
+      update(state)
+      return
+    end
+    if not internal and (background or not self.executing) then
+      if state.refresh_operation then return end
+      state.refresh_operation = true
+      scheduled('refresh_view', function()
+        state.refresh_operation = nil
+        if alive(state) then refresh(state, true) end
+      end)
+      return
+    end
     if state.busy or state.reading then
       state.queued = true
       state.stale = true
@@ -250,7 +296,7 @@ function M.new(backend)
     if state.busy or state.reading or state.reconciling then
       state.queued = true
     elseif not state.blocked and not vim.bo[state.buf].modified then
-      refresh(state)
+      refresh(state, false, true)
     end
   end
   local function validate(state)
@@ -465,7 +511,7 @@ function M.new(backend)
     end
   end
 
-  function self:open(uri, from_read)
+  function self:open(uri, from_read, internal)
     assert(not self.stopped, 'controller stopped')
     local id, view = uri:match('^browser://([^/]+)/([^/]+)$')
     if uri == 'browser://tabs' then
@@ -488,7 +534,8 @@ function M.new(backend)
     vim.bo[buf].bufhidden = 'hide'
     vim.bo[buf].filetype = 'buff'
     vim.api.nvim_create_autocmd('BufWriteCmd', { group = group, buffer = buf, callback = function(event)
-      write(state, event.match)
+      if state.busy or state.reconciling then report(state, 'write in progress'); return end
+      scheduled('write', function() write(state, event.match) end)
     end })
     vim.api.nvim_create_autocmd('BufWipeout', { group = group, buffer = buf, callback = function()
       if state.unsubscribe then
@@ -511,7 +558,7 @@ function M.new(backend)
       update(state)
     end })
     if view == 'tabs' or view == 'page' then
-      refresh(state)
+      refresh(state, internal)
     elseif view == 'console' or view == 'network' then
       replace(state, {})
       call(state, 'subscribe', { id, view, function(event)
@@ -542,7 +589,33 @@ function M.new(backend)
     return buf
   end
 
-  function self:action(name, buf)
+  function self:refresh_view(state, discard, callback)
+    if state.view ~= 'page' and state.view ~= 'tabs' then callback('unsupported refresh view kind'); return end
+    state.allow_discard = discard == true
+    refresh(state, true)
+    settled(function() callback(state.error) end)
+  end
+
+  function self:reconcile(callback)
+    for _, state in pairs(self.buffers) do
+      if state.view == 'page' or state.view == 'tabs' then
+        if vim.bo[state.buf].modified then state.stale = true; update(state)
+        else refresh(state, true) end
+      end
+    end
+    settled(callback)
+  end
+
+  function self:action(name, buf, internal, selected)
+    if not internal and (name == 'activate' or name == 'follow' or name == 'refresh') then
+      local target = buf or vim.api.nvim_get_current_buf()
+      local captured
+      if name ~= 'refresh' and self.buffers[target] then
+        local ok, mapped = pcall(identities, self.buffers[target])
+        captured = ok and mapped[vim.api.nvim_win_get_cursor(0)[1]] or nil
+      end
+      return scheduled(name, function() self:action(name, target, true, captured) end)
+    end
     local state = self.buffers[buf or vim.api.nvim_get_current_buf()]
     if not state then
       return
@@ -592,7 +665,7 @@ function M.new(backend)
         report(state, mapped)
         return
       end
-      local record = mapped[vim.api.nvim_win_get_cursor(0)[1]]
+      local record = selected
       if not record then
         return
       end
@@ -606,8 +679,15 @@ function M.new(backend)
             report(state, err or 'document changed; refresh before using page actions')
             return
           end
+          local fresh
+          for _, row in ipairs(snapshot.rows) do if row.identity == record.identity then fresh = row; break end end
+          if not fresh or (name == 'follow' and not fresh.url) then
+            state.busy = false
+            report(state, 'node changed; refresh before using page actions')
+            return
+          end
           local method = name == 'follow' and 'navigate' or 'activate'
-          local value = name == 'follow' and record.row.url or record.identity
+          local value = name == 'follow' and fresh.url or record.identity
           call(state, method, { state.id, value }, function(action_err)
             state.busy = false
             if action_err then report(state, action_err) else refresh(state) end
@@ -637,15 +717,23 @@ function M.new(backend)
 
   if watching then
     local ok, failure = pcall(backend.watch_tabs, function(event)
+      self.cache_revision = (self.cache_revision or 0) + 1
       vim.schedule(function()
         if self.stopped then return end
         metadata_revision = metadata_revision + 1
-        if event.kind == 'destroyed' then self.tabs[event.id] = nil end
-        if event.tab then metadata({ event.tab }) end
+        if event.kind == 'destroyed' then
+          self.tabs[event.id] = nil
+          vim.api.nvim_exec_autocmds('User', { pattern = 'BuffTabDestroyed', data = { controller = tostring(self), id = event.id } })
+        end
+        if event.tab and event.kind ~= 'destroyed' then metadata({ event.tab }) end
         for _, state in pairs(self.buffers) do
           if event.kind == 'disconnected' then
             state.stale = true
             state.error = 'tab watching disconnected; use gr to refresh'
+            update(state)
+          elseif event.kind == 'destroyed' and state.id == event.id then
+            state.closed, state.stale, state.blocked, state.error = true, true, true, 'tab closed'
+            if state.unsubscribe then state.unsubscribe(); state.unsubscribe = nil end
             update(state)
           elseif state.view == 'tabs' or state.id == event.id then
             invalidate(state)

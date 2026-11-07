@@ -62,9 +62,9 @@ local function run()
   local function navigate(url)
     local outcome = { count = 0 }
     local before_requests = #transport.requests
-    backend:navigate('page-1', url or 'https://navigation', function(err, result)
+    backend:navigate('page-1', url or 'https://navigation', function(err, result, detail)
       outcome.count = outcome.count + 1
-      outcome.err, outcome.result = err, result
+      outcome.err, outcome.result, outcome.detail = err, result, detail
     end)
     wait(function() return #transport.requests > before_requests or outcome.count > 0 end)
     return outcome
@@ -118,18 +118,23 @@ local function run()
   transport:emit('Page.frameNavigated', { frame = { id = 'frame', loaderId = 'never-loaded' } }, 'session')
   transport:emit('Page.loadEventFired', {}, 'session')
   check(expired.count == 1, 'late response and load after deadline ignored')
+  require('buff.operations').replaced()
   local detached = navigate()
   local overlapping = navigate()
   check(overlapping.count == 1 and overlapping.err == 'navigation already in progress', 'overlapping navigation rejected without replacing pending operation')
   last_request('Page.navigate').cb(nil, { loaderId = 'detach', frameId = 'frame' })
   transport:emit('Target.detachedFromTarget', { sessionId = 'session' })
   check(detached.count == 1 and detached.err:find('unknown outcome', 1, true), 'detach fails pending navigation')
+  check(detached.detail.outcome == 'unknown' and vim.deep_equal(require('buff.operations').status().barrier, detached.detail), 'detach installs structured barrier')
+  require('buff.operations').replaced()
   local disconnected = navigate()
   last_request('Target.attachToTarget').cb(nil, { sessionId = 'session-2' })
   for _, method in ipairs({ 'Page.enable', 'DOM.enable', 'Runtime.enable' }) do last_request(method).cb(nil, {}) end
   response = last_request('Page.navigate')
+  response.cb(nil, { loaderId = 'disconnect', frameId = 'frame' })
   transport.on_close()
   check(disconnected.count == 1 and disconnected.err:find('unknown outcome', 1, true), 'disconnect fails pending navigation')
+  check(disconnected.detail.outcome == 'unknown' and vim.deep_equal(require('buff.operations').status().barrier, disconnected.detail), 'disconnect installs structured barrier')
   response.cb(nil, { frameId = 'frame' })
   check(disconnected.count == 1, 'disconnect ignores late acknowledgement')
   check(backend.dead and #live_events == 1 and live_events[1].kind == "disconnected", "unexpected disconnect reaches active watcher")

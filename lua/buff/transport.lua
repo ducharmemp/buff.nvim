@@ -10,6 +10,12 @@ function M.connect(write, close, opts)
   opts = opts or {}
   local self = { dead = false, pending = {}, listeners = {}, next_id = 0, buffer = "" }
 
+  local function uncertain(message)
+    local detail = { code = 'unknown', message = message, outcome = 'unknown' }
+    require('buff.operations').uncertain(detail)
+    return detail
+  end
+
   function self:finish(reason)
     if self.dead then return end
     self.dead = true
@@ -17,7 +23,8 @@ function M.connect(write, close, opts)
       self.pending[id] = nil
       request.timer:stop()
       request.timer:close()
-      schedule(request.callback, reason .. (request.effect and " (unknown outcome)" or ""))
+      local detail = request.effect and uncertain(reason) or { code = 'disconnected', message = reason, outcome = 'failed' }
+      schedule(request.callback, reason .. (request.effect and " (unknown outcome)" or ""), nil, detail)
     end
     close()
     if self.on_close then schedule(self.on_close, reason) end
@@ -36,7 +43,9 @@ function M.connect(write, close, opts)
       self.pending[id] = nil
       timer:stop()
       timer:close()
-      schedule(callback, "CDP deadline exceeded: " .. method .. (effect and " (unknown outcome)" or ""))
+      local message = 'CDP deadline exceeded: ' .. method
+      local detail = effect and uncertain(message) or { code = 'deadline', message = message, outcome = 'failed' }
+      schedule(callback, message .. (effect and " (unknown outcome)" or ""), nil, detail)
     end)
     local message = { id = id, method = method, params = params and next(params) and params or vim.empty_dict() }
     if session then message.sessionId = session end
@@ -115,9 +124,10 @@ function M.start(opts)
   local input, output, stderr = uv.new_pipe(false), uv.new_pipe(false), uv.new_pipe(false)
   local process, self
   local exited, stop_callbacks = false, {}
+  local cleanup_complete, cleanup_error = false, nil
   local cleaned = false
   local stopped = false
-  local deadline
+  local deadline, remove_profile
   local function cleanup()
     if cleaned then return end
     cleaned = true
@@ -127,14 +137,30 @@ function M.start(opts)
     if process and not exited and not process:is_closing() then
       if stopped then pcall(process.kill, process, "sigterm") else pcall(process.kill, process, "sigkill") end
     end
-    if not process then schedule(function() vim.fn.delete(profile, "rf") end) end
+    if not process then schedule(function() remove_profile() end) end
   end
   self = M.connect(function(data, callback) input:write(data, callback) end, cleanup, opts)
   self.profile = profile
   self.stderr = ""
+  remove_profile = function()
+    vim.fn.delete(profile, "rf")
+    for _ = 1, 4 do
+      if vim.fn.isdirectory(profile) == 0 then break end
+      vim.fn.delete(profile, "rf")
+    end
+    cleanup_error = vim.fn.isdirectory(profile) == 1 and ('browser profile could not be removed: ' .. profile) or nil
+    cleanup_complete = true
+    local callbacks = stop_callbacks
+    stop_callbacks = {}
+    for _, done in ipairs(callbacks) do done(cleanup_error, cleanup_error == nil) end
+  end
   function self:stop(callback)
+    if cleanup_complete and cleanup_error then
+      cleanup_complete = false
+      schedule(remove_profile)
+    end
     if callback then
-      if exited or not process then schedule(callback, nil, true)
+      if cleanup_complete then schedule(callback, cleanup_error, cleanup_error == nil)
       else stop_callbacks[#stop_callbacks + 1] = callback end
     end
     if stopped then return end
@@ -159,18 +185,12 @@ function M.start(opts)
     if deadline then deadline:stop(); deadline:close(); deadline = nil end
     if process and not process:is_closing() then process:close() end
     self:finish("Chromium exited (" .. code .. ", " .. signal .. "): " .. self.stderr)
-    schedule(function()
-      vim.fn.delete(profile, "rf")
-      for _ = 1, 4 do
-        if vim.fn.isdirectory(profile) == 0 then break end
-        vim.fn.delete(profile, "rf")
-      end
-      local removal_err = vim.fn.isdirectory(profile) == 1 and ('browser profile could not be removed: ' .. profile) or nil
-      for _, done in ipairs(stop_callbacks) do done(removal_err, removal_err == nil) end
-      stop_callbacks = {}
-    end)
+    schedule(remove_profile)
   end)
-  if not process then self:finish("cannot start Chromium: " .. tostring(err)); return nil, "cannot start Chromium: " .. tostring(err) end
+  if not process then
+    self:finish("cannot start Chromium: " .. tostring(err))
+    return nil, "cannot start Chromium: " .. tostring(err), self
+  end
   self.pid = err
   output:read_start(function(read_err, data)
     if read_err then self:finish("CDP read failed: " .. tostring(read_err))
