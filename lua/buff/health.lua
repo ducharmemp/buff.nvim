@@ -12,10 +12,8 @@ function M.check()
   elseif vim.fn.has("mac") == 1 then
     vim.health.warn("macOS runtime behavior has not been verified")
   end
-  local path = require("buff").config().chrome or vim.env.BUFF_CHROME or vim.fn.exepath("chromium")
-  if path == "" then path = vim.fn.exepath("chromium-browser") end
-  if path == "" then path = vim.fn.exepath("google-chrome") end
-  if path == "" then
+  local path = require("buff.browser").resolve(require("buff").config().chrome)
+  if not path then
     vim.health.error("Chromium or Chrome was not found; set require('buff').setup({ chrome = '/path/to/chromium' })")
   elseif vim.fn.executable(path) == 1 then
     vim.health.ok("Browser executable: " .. path)

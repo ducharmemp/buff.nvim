@@ -3,7 +3,7 @@ buff.nvim
 
 Drive an owned Chrome instance from Neovim buffers. Targets Neovim 0.11 or later and Chromium/Chrome. Linux integration tests ran on Neovim 0.11.5 and 0.12.5. macOS is unverified; Windows is unsupported.
 
-Install the plugin on 'runtimepath', then call `require("buff").setup({ chrome = "/path/to/chromium" })`. The `chrome` option is optional when Chromium is on PATH. `headless = true` launches Chrome without a window. `timeout` sets the Chrome DevTools Protocol request deadline in milliseconds.
+Install the plugin on 'runtimepath', then call `require("buff").setup()`. Without `chrome` or `BUFF_CHROME`, Buff searches PATH first. On macOS it then checks registered Chromium and Google Chrome app bundles. `headless = true` launches Chrome without a window. `timeout` sets the Chrome DevTools Protocol request deadline in milliseconds.
 
 *:BuffStart* *:BuffStop* *:BuffTabs* *:Buff*
 :BuffStart      Start an isolated Chrome browser and open tabs (headed by default).

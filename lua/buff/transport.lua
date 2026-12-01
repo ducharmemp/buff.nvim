@@ -107,13 +107,8 @@ end
 
 function M.start(opts)
   opts = opts or {}
-  local executable = opts.executable or vim.env.BUFF_CHROME
-  if not executable or executable == "" then
-    for _, name in ipairs({ "chromium", "chromium-browser", "google-chrome" }) do
-      if vim.fn.executable(name) == 1 then executable = name; break end
-    end
-  end
-  if not executable or executable == "" then return nil, "Chromium executable not found" end
+  local executable = require("buff.browser").resolve(opts.executable)
+  if not executable then return nil, "Chromium executable not found" end
   for _, arg in ipairs(opts.args or {}) do
     if type(arg) ~= "string" or arg:match("^%-%-user%-data%-dir") or arg:match("^%-%-remote%-debugging") or arg:match("^%-%-no%-sandbox") then
       return nil, "unsafe Chromium argument"

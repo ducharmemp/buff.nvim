@@ -10,11 +10,13 @@ Add this directory to Neovim's runtimepath, for example with lazy.nvim:
 
 ```lua
 { dir = "/path/to/buff", config = function()
-  require("buff").setup({ chrome = "/path/to/chromium" })
+  require("buff").setup()
 end }
 ```
 
-`chrome` defaults to the detected Chromium executable. `headless = true` makes both `:BuffStart` and `require("buff").start()` launch without a browser window; `:BuffStart!` also selects headless mode. Use `:checkhealth buff` to inspect the local installation.
+Set `chrome` or `BUFF_CHROME` to override browser discovery. Otherwise Buff checks `PATH` for `chromium`, `chromium-browser`, and `google-chrome`, in that order. If none is found on macOS, Buff asks Launch Services for registered Chromium and Google Chrome bundles, in that order. Use `:checkhealth buff` to see the selected executable.
+
+`headless = true` makes both `:BuffStart` and `require("buff").start()` launch without a browser window; `:BuffStart!` also selects headless mode.
 
 ### Nix
 
@@ -32,7 +34,7 @@ For Nixvim, add buff as a flake input and import its module:
 }
 ```
 
-`plugins.buff.package` overrides the plugin package. Nixvim remains a consumer dependency; this flake does not depend on Nixvim. The plugin package does not include Chromium. `nix develop` provides Neovim, busted and nlua, plus Chromium on Linux. On Darwin, install Chrome separately and set `chrome` or `BUFF_CHROME` to its executable path.
+`plugins.buff.package` overrides the plugin package. Nixvim remains a consumer dependency; this flake does not depend on Nixvim. The plugin package does not include Chromium. `nix develop` provides Neovim, busted and nlua, plus Chromium on Linux. On Darwin, install Chromium or Google Chrome separately. If Home Manager exposes a trampoline that cannot launch the browser for Buff, or neither lookup finds the app, set `chrome` or `BUFF_CHROME` to the browser executable and confirm the path with `:checkhealth buff`.
 
 ## Start and use
 

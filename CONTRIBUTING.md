@@ -1,6 +1,6 @@
 # Development
 
-Requires Neovim 0.11+, Chromium or Chrome, and Nix. `nix develop` provides Neovim, busted and nlua on x86_64-linux, aarch64-linux and aarch64-darwin, plus Chromium on Linux. Intel Macs are not supported. On Darwin, install Chrome separately and set `BUFF_CHROME` to its executable path. The full suite ran on Neovim 0.11.5 and 0.12.5 with Linux Chromium. macOS runtime behavior remains unverified.
+Requires Neovim 0.11+, Chromium or Chrome, and Nix. `nix develop` provides Neovim, busted and nlua on x86_64-linux, aarch64-linux and aarch64-darwin, plus Chromium on Linux. Intel Macs are not supported. On Darwin, install Chromium or Google Chrome separately. Buff checks registered app bundles if PATH lookup fails; set `BUFF_CHROME` to override discovery. The full suite ran on Neovim 0.11.5 and 0.12.5 with Linux Chromium. macOS runtime behavior remains unverified.
 
 Check the flake and build the plugin:
 
@@ -17,7 +17,7 @@ Run one spec through busted and nlua:
 nix shell nixpkgs#luajitPackages.busted nixpkgs#luajitPackages.nlua --command busted tests/buffers_spec.lua
 ```
 
-The real browser spec requires Chromium. Set `BUFF_CHROME` to an executable path if `chromium` is not on `PATH`:
+The real browser spec uses the same browser discovery as startup. Set `BUFF_CHROME` to test a specific executable:
 
 ```sh
 BUFF_REQUIRE_CHROME=1 nix shell nixpkgs#luajitPackages.busted nixpkgs#luajitPackages.nlua --command busted tests/chromium_spec.lua
